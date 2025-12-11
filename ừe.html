@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Car Game - HTML/JS</title>
+<style>
+  :root{
+    --bg:#0b0b0f;
+    --border:#2d2d2d;
+    --panel:#111214;
+    --accent:#ff5c8a;
+    --text:#e6e6e6;
+    --danger:#ff5555;
+  }
+  html,body{
+    height:100%;
+    margin:0;
+    background: linear-gradient(180deg,#07101a 0%, #04121a 100%);
+    color:var(--text);
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing:antialiased;
+    -moz-osx-font-smoothing:grayscale;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+
+  .wrap{
+    width:920px;
+    max-width:96vw;
+    display:grid;
+    grid-template-columns: 1fr 280px;
+    gap:18px;
+    align-items:start;
+  }
+
+  canvas{
+    background:linear-gradient(180deg,#0f1720 0%, #071017 100%);
+    border-radius:8px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.7);
+    display:block;
+  }
+
+  .panel{
+    background:var(--panel);
+    border-radius:8px;
+    padding:14px;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.5);
+    min-height:360px;
+  }
+
+  h2{ margin:6px 0 10px 0; font-size:18px; color:var(--accent); }
+  .stat{ font-size:14px; margin:8px 0; }
+  .btn{
+    display:inline-block;
+    padding:8px 12px;
+    margin:6px 6px 6px 0;
+    border-radius:6px;
+    background:#1b1b1f;
+    border:1px solid rgba(255,255,255,0.04);
+    color:var(--text);
+    cursor:pointer;
+  }
+  .btn.primary{
+    background:var(--accent);
+    color:#fff;
+    border:none;
+  }
+
+  .hint{ font-size:13px; color:#bfbfbf; margin-top:8px; line-height:1.4; }
+
+  /* overlay screens */
+  .overlay{
+    position:absolute;
+    inset:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background:rgba(2,4,8,0.65);
+    color:var(--text);
+    z-index:10;
+  }
+  .menu{
+    background:linear-gradient(180deg,#0d1114,#0b0f12);
+    border-radius:10px;
+    padding:24px;
+    width:540px;
+    text-align:center;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.6);
+  }
+  .menu h1{ margin:0 0 8px 0; font-size:26px; color:var(--accent); }
+  .menu p{ color:#cfcfcf; margin:8px 0 18px 0; }
+  .controls{ text-align:left; margin-top:10px; font-size:14px; }
+  .small{ font-size:13px; color:#bfc0c3; margin-top:10px; }
+  footer.note{ font-size:12px; color:#9b9b9b; margin-top:12px; }
+
+  /* responsive */
+  @media (max-width:880px){
+    .wrap{ grid-template-columns: 1fr; }
+    .panel{ order:2; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" style="position:relative;">
+  <!-- Canvas area -->
+  <div style="position:relative;">
+    <canvas id="gameCanvas" width="640" height="480"></canvas>
+
+    <!-- overlays: menu/instructions/gameover -->
+    <div id="overlayRoot" style="position:absolute; inset:0; pointer-events:none;"></div>
+  </div>
+
+  <!-- right-side panel -->
+  <div class="panel">
+    <h2>Car Game (HTML/JS)</h2>
+    <div class="stat"><strong>Score:</strong> <span id="scoreDisplay">0</span></div>
+    <div class="stat"><strong>Best:</strong> <span id="bestDisplay">0</span></div>
+
+    <div style="margin-top:12px;">
+      <button class="btn primary" id="btnStart">Start</button>
+      <button class="btn" id="btnInstr">Instructions</button>
+      <button class="btn" id="btnReset">Reset Best</button>
+    </div>
+
+    <div class="hint">
+      Controls: A / D or ← / → to move. Esc to return to menu (while playing).
+      <div class="small">Game canvas is fixed size 640×480. Open on desktop for best experience.</div>
+    </div>
+
+    <div style="margin-top:14px;">
+      <h3 style="margin:10px 0 6px 0; color:#c9d6e4">About</h3>
+      <div style="font-size:13px; color:#c9d6e4">
+        Bản chuyển từ game Console C++: giữ lại 2 enemy, spawn ngẫu nhiên, tăng điểm khi enemy vượt màn.
+      </div>
+    </div>
+
+    <footer class="note">Made for you — chỉnh tham số trong mã để thay đổi tốc độ, kích thước, số enemy.</footer>
+  </div>
+</div>
+
+<script>
+/*
+  Car Game - converted from C++ console to HTML/JS canvas
+  - Two enemies (cars) drop from top
+  - Player car at bottom can move left/right (grid-like)
+  - Score increments when enemies pass bottom
+  - Collision detection triggers game over
+*/
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const W = canvas.width;
+const H = canvas.height;
+
+// Game area "road" dimensions (left margin/right margin to simulate console border)
+const ROAD_X = 32;
+const ROAD_W = 576; // so road area is centered-ish
+const ROAD_Y = 16;
+const ROAD_H = H - 32;
+
+// Player car
+const CAR_W = 40;
+const CAR_H = 56;
+const INIT_CAR_X = ROAD_X + (ROAD_W - CAR_W)/2;
+const CAR_Y = ROAD_Y + ROAD_H - CAR_H - 8;
+
+// Enemy
+const ENEMY_W = 52;
+const ENEMY_H = 44;
+
+// Game state
+let score = 0;
+let best = Number(localStorage.getItem('carBest')||0);
+let running = false;
+let lastTime = 0;
+let keys = {};
+let enemies = [];
+let playerX = INIT_CAR_X;
+let menuVisible = true;
+let overlayRoot = document.getElementById('overlayRoot');
+let gameSpeedMultiplier = 1;
+
+// UI elements
+const scoreDisplay = document.getElementById('scoreDisplay');
+const bestDisplay = document.getElementById('bestDisplay');
+bestDisplay.textContent = best;
+
+// Utility
+function rand(min, max){ return Math.floor(Math.random()*(max-min+1)) + min; }
+
+// Build overlays (menu, instr, gameover)
+function showMenu(){
+  menuVisible = true;
+  running = false;
+  showOverlay(`
+    <div class="overlay" style="pointer-events:auto">
+      <div class="menu">
+        <h1>Car Game</h1>
+        <p>Tránh xe rơi xuống. Dùng A / D hoặc ← / → để di chuyển.</p>
+        <div style="display:flex;gap:10px;justify-content:center">
+          <button class="btn primary" onclick="startGame()">Start</button>
+          <button class="btn" onclick="showInstructions()">Instructions</button>
+        </div>
+        <div class="controls">
+          <strong>Controls</strong>
+          <ul>
+            <li>A / ← : Move Left</li>
+            <li>D / → : Move Right</li>
+            <li>Esc : Exit to Menu</li>
+          </ul>
+        </div>
+        <footer class="note">Score increases when an enemy passes below. Avoid collisions!</footer>
+      </div>
+    </div>
+  `);
+}
+
+function showInstructions(){
+  menuVisible = true;
+  running = false;
+  showOverlay(`
+    <div class="overlay" style="pointer-events:auto">
+      <div class="menu">
+        <h1>Instructions</h1>
+        <p>Tránh xe bằng cách di chuyển trái/phải. Khi xe chạm tới bạn => Game Over.</p>
+        <div style="text-align:left; margin-top:12px;">
+          <strong>Tips</strong>
+          <ul>
+            <li>Giữ vị trí giữa đường để phản ứng tốt hơn với 2 enemy.</li>
+            <li>Mỗi khi score tăng, tốc độ sẽ tăng nhẹ.</li>
+          </ul>
+        </div>
+        <div style="margin-top:12px">
+          <button class="btn primary" onclick="startGame()">Start</button>
+          <button class="btn" onclick="showMenu()">Back to Menu</button>
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+function showGameOver(){
+  running = false;
+  menuVisible = true;
+  if(score > best){
+    best = score;
+    localStorage.setItem('carBest', best);
+    bestDisplay.textContent = best;
+  }
+  showOverlay(`
+    <div class="overlay" style="pointer-events:auto">
+      <div class="menu">
+        <h1>Game Over</h1>
+        <p>Your score: <strong>${score}</strong></p>
+        <p>Best: <strong>${best}</strong></p>
+        <div style="margin-top:12px">
+          <button class="btn primary" onclick="startGame()">Play Again</button>
+          <button class="btn" onclick="showMenu()">Back to Menu</button>
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+// overlay helper
+function showOverlay(html){
+  overlayRoot.innerHTML = html;
+}
+function hideOverlay(){
+  overlayRoot.innerHTML = '';
+  menuVisible = false;
+}
+
+// initialize enemies
+function spawnEnemy(index){
+  // lane positions within ROAD_X..ROAD_X+ROAD_W-ENEMY_W
+  const minX = ROAD_X + 8;
+  const maxX = ROAD_X + ROAD_W - ENEMY_W - 8;
+  enemies[index].x = rand(minX, maxX);
+  enemies[index].y = -rand(30, 160) - index*120;
+  enemies[index].active = true;
+  enemies[index].speed = 1.1 + Math.random()*0.8; // base speed
+}
+
+// prepare the game
+function resetGame(){
+  score = 0;
+  scoreDisplay.textContent = score;
+  playerX = INIT_CAR_X;
+  enemies = [
+    {x:0,y:0,active:false,speed:1.2},
+    {x:0,y:0,active:false,speed:1.1}
+  ];
+  spawnEnemy(0);
+  spawnEnemy(1);
+  gameSpeedMultiplier = 1;
+}
+
+// drawing helpers
+function drawRoad(){
+  // left / right borders
+  ctx.fillStyle = '#222';
+  ctx.fillRect(ROAD_X-16, ROAD_Y, 16, ROAD_H);
+  ctx.fillRect(ROAD_X+ROAD_W, ROAD_Y, 16, ROAD_H);
+
+  // road area
+  ctx.fillStyle = '#0a1b1a';
+  ctx.fillRect(ROAD_X, ROAD_Y, ROAD_W, ROAD_H);
+
+  // dashed center line
+  ctx.strokeStyle = '#2ea3a3';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([18, 18]);
+  ctx.beginPath();
+  ctx.moveTo(ROAD_X + ROAD_W/2, ROAD_Y);
+  ctx.lineTo(ROAD_X + ROAD_W/2, ROAD_Y + ROAD_H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawPlayer(){
+  // simple car: body + windows + wheels
+  const x = playerX;
+  const y = CAR_Y;
+
+  // body
+  roundRect(ctx, x, y, CAR_W, CAR_H, 6, true, false, '#ff85b2');
+
+  // windshield
+  roundRect(ctx, x+6, y+8, CAR_W-12, 18, 4, true, false, '#e6f7ff');
+
+  // wheels
+  ctx.fillStyle = '#222';
+  ctx.fillRect(x+6, y+CAR_H-10, 12, 6);
+  ctx.fillRect(x+CAR_W-18, y+CAR_H-10, 12, 6);
+}
+
+function drawEnemy(e){
+  // enemy car shape
+  ctx.save();
+  ctx.translate(e.x, e.y);
+  // body
+  roundRect(ctx, 0, 0, ENEMY_W, ENEMY_H, 6, true, false, '#ffd166');
+  // windows
+  roundRect(ctx, 8, 8, ENEMY_W-16, 12, 3, true, false, '#ffffffaa');
+  // grille
+  ctx.fillStyle = '#d96c2a';
+  ctx.fillRect(10, ENEMY_H-14, ENEMY_W-20, 6);
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r, fill, stroke, color){
+  if(color) ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  if(fill) ctx.fill();
+  if(stroke) ctx.stroke();
+}
+
+// collision: AABB
+function checkCollision(e){
+  const px = playerX, py = CAR_Y, pw = CAR_W, ph = CAR_H;
+  const ex = e.x, ey = e.y, ew = ENEMY_W, eh = ENEMY_H;
+  return px < ex + ew && px + pw > ex && py < ey + eh && py + ph > ey;
+}
+
+// game loop
+function update(dt){
+  // update enemies
+  for(let i=0;i<enemies.length;i++){
+    const en = enemies[i];
+    if(!en.active) continue;
+    // speed increases slightly by score
+    const speed = (en.speed + score*0.02) * gameSpeedMultiplier;
+    en.y += speed * dt * 0.06; // dt scaled
+    // if passes bottom
+    if(en.y > ROAD_Y + ROAD_H){
+      // reset
+      spawnEnemy(i);
+      score++;
+      scoreDisplay.textContent = score;
+      // small speed boost every few points
+      if(score % 5 === 0) gameSpeedMultiplier += 0.08;
+    }
+    // collision check
+    if(checkCollision(en)){
+      return true; // collision -> gameover
+    }
+  }
+  return false;
+}
+
+function render(){
+  // clear
+  ctx.clearRect(0,0,W,H);
+
+  // background stars / gradient can be drawn as needed
+  drawRoad();
+
+  // draw enemies
+  for(let e of enemies) if(e.active) drawEnemy(e);
+
+  // draw player
+  drawPlayer();
+}
+
+function gameLoop(ts){
+  if(!running) return;
+  if(!lastTime) lastTime = ts;
+  const dt = ts - lastTime;
+  lastTime = ts;
+
+  const collided = update(dt);
+  render();
+
+  if(collided){
+    showGameOver();
+    return;
+  }
+
+  // handle continuous input (left/right)
+  if(keys.left){
+    playerX -= 6;
+    if(playerX < ROAD_X + 6) playerX = ROAD_X + 6;
+  }
+  if(keys.right){
+    playerX += 6;
+    if(playerX > ROAD_X + ROAD_W - CAR_W - 6) playerX = ROAD_X + ROAD_W - CAR_W - 6;
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+// keyboard handlers
+window.addEventListener('keydown', (e)=>{
+  if(e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+    keys.left = true;
+    e.preventDefault();
+  }
+  if(e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+    keys.right = true;
+    e.preventDefault();
+  }
+  if(e.key === 'Escape'){
+    // exit to menu
+    if(running){
+      showMenu();
+    } else {
+      // if menu visible, hide overlay and do nothing
+      // or maybe just show menu
+      showMenu();
+    }
+  }
+});
+
+window.addEventListener('keyup', (e)=>{
+  if(e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') keys.left = false;
+  if(e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') keys.right = false;
+});
+
+// UI button bindings
+document.getElementById('btnStart').addEventListener('click', ()=> startGame());
+document.getElementById('btnInstr').addEventListener('click', ()=> showInstructions());
+document.getElementById('btnReset').addEventListener('click', ()=> {
+  localStorage.setItem('carBest', 0);
+  best = 0;
+  bestDisplay.textContent = 0;
+});
+
+// start game
+function startGame(){
+  hideOverlay();
+  resetGame();
+  running = true;
+  lastTime = 0;
+  requestAnimationFrame(gameLoop);
+}
+
+// on load, show menu
+showMenu();
+</script>
+</body>
+</html>
